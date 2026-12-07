@@ -518,7 +518,7 @@ fn mixed_audio(cfg: &Config, au: &AudioState, from: i64, to: i64) -> Vec<i16> {
         if cfg.game_audio {
             au.game_ch.buf.mix_into(mix, f, cfg.game_volume as f32 / 100.0);
         }
-        if cfg.mic_audio {
+        if cfg.mic_audio && !cfg.mic_split() {
             au.mic.buf.mix_into(mix, f, cfg.mic_volume as f32 / 100.0);
         }
         if cfg.desktop_audio {
@@ -529,6 +529,22 @@ fn mixed_audio(cfg: &Config, au: &AudioState, from: i64, to: i64) -> Vec<i16> {
                 }
             }
         }
+        out.extend(mix.iter().map(|x| x.clamp(i16::MIN as f32, i16::MAX as f32) as i16));
+    }
+    out
+}
+
+/// The microphone alone, at its own volume, for the separate track (see `Config::mic_split`).
+fn mic_audio_track(cfg: &Config, au: &AudioState, from: i64, to: i64) -> Vec<i16> {
+    const CHUNK: usize = 4096;
+    let n = (to - from).max(0) as usize;
+    let mut out = Vec::with_capacity(n * 2);
+    let mut buf = [0f32; CHUNK * 2];
+    for c0 in (0..n).step_by(CHUNK) {
+        let c1 = (c0 + CHUNK).min(n);
+        let mix = &mut buf[..(c1 - c0) * 2];
+        mix.fill(0.0);
+        au.mic.buf.mix_into(mix, from + c0 as i64, cfg.mic_volume as f32 / 100.0);
         out.extend(mix.iter().map(|x| x.clamp(i16::MIN as f32, i16::MAX as f32) as i16));
     }
     out
@@ -560,6 +576,7 @@ fn save_clip(cfg: &Config, packets: &VecDeque<Packet>, enc: &Encoder, au: &Audio
         pk.iter().filter(|p| p.key).count()
     ));
     let audio = cfg.audio_on().then(|| mixed_audio(cfg, au, frames_at(base), frames_at(end)));
+    let mic = cfg.mic_split().then(|| mic_audio_track(cfg, au, frames_at(base), frames_at(end)));
     if au.game.pid().is_none() {
         if cfg.game_audio {
             log("clip sin canal de juego: no se detectó ningún juego");
@@ -582,7 +599,7 @@ fn save_clip(cfg: &Config, packets: &VecDeque<Packet>, enc: &Encoder, au: &Audio
         path = dir.join(format!("Clippy_{stamp}_{i}.mp4"));
         i += 1;
     }
-    let job = mux::Job { path, video_type, packets: pk, base, frame_dur, audio };
+    let job = mux::Job { path, video_type, packets: pk, base, frame_dur, audio, mic };
     let notify = notify.clone();
     std::thread::spawn(move || match mux::write(job) {
         Ok(p) => {

@@ -594,11 +594,24 @@ impl SettingsApp {
                             .on_hover_text(current);
                     });
                 });
+                row(ui, tr!("Pista aparte", "Separate track", "Faixa separada"), LABEL_W, |ui| {
+                    toggle(ui, &mut self.cfg.mic_separate).on_hover_text(tr!(
+                        "Guardar el micrófono en su propia pista de audio",
+                        "Save the microphone on its own audio track",
+                        "Salvar o microfone em sua própria faixa de áudio"
+                    ));
+                });
             }
             hint(
                 ui,
                 LABEL_W + 8.0,
-                if self.cfg.mic_audio {
+                if self.cfg.mic_split() {
+                    tr!(
+                        "Tu voz va en una pista de audio aparte (pista 2). El editor de Clippy solo reproduce la pista 1.",
+                        "Your voice is saved on its own audio track (track 2). Clippy's editor only plays track 1.",
+                        "Sua voz é salva em uma faixa de áudio separada (faixa 2). O editor do Clippy só reproduz a faixa 1."
+                    )
+                } else if self.cfg.mic_audio {
                     tr!(
                         "Tu voz se mezcla en el clip. También lo podés prender o apagar desde el ícono de la bandeja.",
                         "Your voice is mixed into the clip. You can also turn it on or off from the tray icon.",

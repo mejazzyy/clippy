@@ -78,6 +78,8 @@ pub struct Config {
     pub mic_audio: bool,
     pub mic_volume: u32,
     pub mic_device: String,
+    /// Save the microphone on its own audio track in the MP4 (off by default: it is mixed with the rest).
+    pub mic_separate: bool,
     pub capture_mode: CaptureMode,
     /// Dibujar el cursor del mouse en el video (apagado por defecto; ver `cursor_on`).
     pub cursor: bool,
@@ -145,6 +147,7 @@ impl Default for Config {
             mic_audio: false,
             mic_volume: 100,
             mic_device: String::new(),
+            mic_separate: false,
             capture_mode: CaptureMode::Screen,
             cursor: false,
             sound_on_save: true,
@@ -187,6 +190,12 @@ impl Config {
     /// (lo decide la grabadora).
     pub fn cursor_on(&self) -> bool {
         self.cursor && self.capture_mode == CaptureMode::Screen
+    }
+
+    /// The microphone is saved on its own track. This only makes sense if there is something else to mix:
+    /// with game and desktop audio both off, the microphone is already the only track.
+    pub fn mic_split(&self) -> bool {
+        self.mic_audio && self.mic_separate && (self.game_audio || self.desktop_audio)
     }
 
     pub fn audio_on(&self) -> bool {

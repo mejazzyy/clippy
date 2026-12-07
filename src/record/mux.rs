@@ -16,7 +16,10 @@ pub struct Job {
     pub packets: Vec<Packet>,
     pub base: i64,
     pub frame_dur: i64,
+    /// Track 1: the mixed audio (everything except the microphone if it goes on its own track).
     pub audio: Option<Vec<i16>>,
+    /// Track 2: the microphone alone (only if it was chosen to save it separately).
+    pub mic: Option<Vec<i16>>,
 }
 
 pub fn write(job: Job) -> Result<PathBuf> {
@@ -53,38 +56,45 @@ fn write_inner(job: &Job) -> Result<()> {
         let vs = writer.AddStream(&vtype)?;
         writer.SetInputMediaType(vs, &vtype, None)?;
 
-        let a_stream = if job.audio.is_some() {
+        // Audio tracks: (writer stream, stereo samples, position in frames). The first is the mixed
+        // audio; the second, if present, is the microphone alone.
+        let mut tracks: Vec<(u32, &[i16], usize)> = Vec::new();
+        for pcm in [job.audio.as_deref(), job.mic.as_deref()].into_iter().flatten() {
             let s = writer.AddStream(&mf::aac_type()?)?;
             writer.SetInputMediaType(s, &mf::pcm_type()?, None)?;
-            Some(s)
-        } else {
-            None
-        };
+            tracks.push((s, pcm, 0));
+        }
 
         writer.BeginWriting()?;
 
         const CHUNK: usize = 1024; // frames de audio por muestra
-        let empty = Vec::new();
-        let audio = job.audio.as_ref().unwrap_or(&empty);
-        let total_af = audio.len() / 2;
         let n = job.packets.len();
-        let (mut vi, mut ai) = (0usize, 0usize);
+        let mut vi = 0usize;
         loop {
             let vt = (vi < n).then(|| job.packets[vi].pts - job.base);
-            let at = (a_stream.is_some() && ai < total_af).then(|| time_of(ai as i64));
-            let write_audio = match (vt, at) {
+            // The audio track that is furthest behind in time.
+            let next = tracks
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| t.2 < t.1.len() / 2)
+                .min_by_key(|(_, t)| t.2)
+                .map(|(i, t)| (i, time_of(t.2 as i64)));
+            let write_audio = match (vt, next) {
                 (None, None) => break,
-                (Some(v), Some(a)) => a < v,
+                (Some(v), Some((_, a))) => a < v,
                 (None, Some(_)) => true,
                 (Some(_), None) => false,
             };
             if write_audio {
+                let (ti, _) = next.unwrap();
+                let (stream, pcm, ai) = tracks[ti];
+                let total_af = pcm.len() / 2;
                 let frames = CHUNK.min(total_af - ai);
-                let bytes = std::slice::from_raw_parts(audio[ai * 2..].as_ptr() as *const u8, frames * FRAME_BYTES);
+                let bytes = std::slice::from_raw_parts(pcm[ai * 2..].as_ptr() as *const u8, frames * FRAME_BYTES);
                 let t = time_of(ai as i64);
                 let d = time_of((ai + frames) as i64) - t;
-                writer.WriteSample(a_stream.unwrap(), &mf::sample(bytes, t, d)?)?;
-                ai += frames;
+                writer.WriteSample(stream, &mf::sample(bytes, t, d)?)?;
+                tracks[ti].2 = ai + frames;
             } else {
                 let p = &job.packets[vi];
                 let t = p.pts - job.base;
